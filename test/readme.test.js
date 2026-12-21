@@ -223,11 +223,18 @@ test('README 与详细文档的本地链接和目录锚点有效', () => {
     for (const link of links) {
       checkedLinks += 1;
       const [file, anchor] = link.split('#');
-      const targetPath = file ? path.resolve(path.dirname(basePath), file) : basePath;
-      assert.ok(fs.existsSync(targetPath), label + ' 断链：' + link);
+      const baseDir = path.dirname(basePath);
+      const targetPath = file ? path.resolve(baseDir, file) : basePath;
+      assert.ok(
+        fs.existsSync(targetPath),
+        label + ' 断链：' + link + '（基准目录：' + baseDir + '，解析路径：' + targetPath + '）'
+      );
       if (anchor) {
         const targetText = fs.readFileSync(targetPath, 'utf8');
-        assert.ok(anchorSet(targetText).has(anchor), label + ' 锚点不存在：' + link);
+        assert.ok(
+          anchorSet(targetText).has(anchor),
+          label + ' 锚点不存在：' + link + '（目标文件：' + targetPath + '）'
+        );
         checkedAnchors += 1;
       }
     }
