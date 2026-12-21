@@ -188,21 +188,51 @@ test('README 摘要与详细文档关键结论一致', () => {
   assert.ok(doc.includes('以官方') && doc.includes('未核到'), '文档缺少官方核验或未核到说明');
 });
 
+test('README、详细文档与验收方案的核实日期一致且验收入口有效', () => {
+  const verificationPath = path.join(__dirname, '..', 'docs', 'verification-plan.md');
+  assert.ok(fs.existsSync(verificationPath), 'docs/verification-plan.md 不存在');
+  const verification = fs.readFileSync(verificationPath, 'utf8');
+  const date = '信息核实日期：2026-10-06';
+  assert.ok(readme.includes(date), 'README 缺少统一核实日期');
+  assert.ok(doc.includes(date), '详细文档缺少统一核实日期');
+  assert.ok(verification.includes(date), '验收方案缺少统一核实日期');
+  assert.ok(readme.includes('[docs/verification-plan.md](docs/verification-plan.md)'), 'README 缺少验收记录入口');
+  assert.ok(doc.includes('[验收与来源记录](verification-plan.md)'), '详细文档缺少验收记录入口');
+});
+
+test('验收方案包含 CI 四维度映射、测试命令与官方待核验状态', () => {
+  const verification = fs.readFileSync(path.join(__dirname, '..', 'docs', 'verification-plan.md'), 'utf8');
+  for (const word of ['效果', '性能', '稳定性', '可用性', '内容准确性', '跨文件一致性', '测试覆盖', '文档构建/结构']) {
+    assert.ok(verification.includes(word), '验收方案缺少映射项：' + word);
+  }
+  for (const url of ['https://www.dnp.go.th/', 'https://www.tmd.go.th/', 'https://md.go.th/', 'https://www.tourismthailand.org/', 'https://tdac.immigration.go.th/']) {
+    assert.ok(verification.includes(url), '验收方案缺少官方入口：' + url);
+  }
+  assert.ok(verification.includes('待核验') && verification.includes('访问日期'), '验收方案缺少核验状态或访问日期');
+  assert.ok(verification.includes('npm test') && verification.includes('npm run test:e2e'), '验收方案缺少测试命令');
+  assert.ok(verification.includes('用例数') && verification.includes('失败') && verification.includes('退出码'), '验收方案缺少结果记录字段');
+});
+
 test('README 与详细文档的本地链接和目录锚点有效', () => {
-  for (const label of ['README.md', 'docs/phuket-4d3n.md']) {
+  let checkedLinks = 0;
+  let checkedAnchors = 0;
+  for (const label of ['README.md', 'docs/phuket-4d3n.md', 'docs/verification-plan.md']) {
     const basePath = path.resolve(__dirname, '..', label);
     const text = fs.readFileSync(basePath, 'utf8');
     const links = [...text.matchAll(/\]\(([^)]+)\)/g)].map((m) => m[1]).filter((l) => !/^(https?:|mailto:)/.test(l));
     for (const link of links) {
+      checkedLinks += 1;
       const [file, anchor] = link.split('#');
       const targetPath = file ? path.resolve(path.dirname(basePath), file) : basePath;
       assert.ok(fs.existsSync(targetPath), label + ' 断链：' + link);
       if (anchor) {
         const targetText = fs.readFileSync(targetPath, 'utf8');
         assert.ok(anchorSet(targetText).has(anchor), label + ' 锚点不存在：' + link);
+        checkedAnchors += 1;
       }
     }
   }
+  console.log('锚点校验：检查 ' + checkedLinks + ' 个本地链接，' + checkedAnchors + ' 个锚点，全部通过');
 });
 
 function anchorSet(text) {
