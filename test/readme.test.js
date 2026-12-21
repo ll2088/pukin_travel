@@ -163,6 +163,55 @@ test('详细行程文档含跳岛方案对比、陆线时间轴与雨季替代',
   assert.ok(plan.includes('非官方') || plan.includes('以官方'), '方案对比缺少不确定性说明');
 });
 
+test('详细行程文档的跳岛三选一、陆线时间轴与雨季替代表可直接核对', () => {
+  const plan = docSection('跳岛与陆线方案对比');
+  assert.ok(plan.trim().length > 0, '缺少跳岛与陆线方案对比小节');
+  for (const word of ['皮皮岛（Phi Phi）', '皇帝岛 + 珊瑚岛（Racha + Coral）', '斯米兰群岛（Similan）']) {
+    assert.ok(plan.includes(word), '三选一决策表缺少：' + word);
+  }
+  for (const word of ['09:00', '10:40', '12:15', '13:40', '14:50', '17:00', '查龙寺', '大佛', '卡伦观景台', '普吉老城', '神仙半岛']) {
+    assert.ok(plan.includes(word), '陆线时间轴缺少：' + word);
+  }
+  for (const word of ['码头挂红旗', '船班临时停驶', '斯米兰非开放期', '午后强降雨']) {
+    assert.ok(plan.includes(word), '雨季替代表缺少：' + word);
+  }
+  assert.ok(plan.includes('末班船') && plan.includes('以码头'), '末班船时间缺少核验说明');
+});
+
+test('README 摘要与详细文档关键结论一致', () => {
+  for (const word of ['皮皮岛', '皇帝岛', '珊瑚岛', '斯米兰', '红旗', '季节性开放', '神仙半岛', '查龙寺', '大佛', 'TDAC']) {
+    assert.ok(readme.includes(word), 'README 缺少：' + word);
+    assert.ok(doc.includes(word), '详细文档缺少：' + word);
+  }
+  assert.ok(readme.includes('4 天 3 晚') && doc.includes('4 天 3 晚'), '天数表述不一致');
+  assert.ok(readme.includes('以官方') || readme.includes('以运营商当日公告为准'), 'README 缺少官方核验提示');
+  assert.ok(doc.includes('以官方') && doc.includes('未核到'), '文档缺少官方核验或未核到说明');
+});
+
+test('README 与详细文档的本地链接和目录锚点有效', () => {
+  for (const label of ['README.md', 'docs/phuket-4d3n.md']) {
+    const basePath = path.resolve(__dirname, '..', label);
+    const text = fs.readFileSync(basePath, 'utf8');
+    const links = [...text.matchAll(/\]\(([^)]+)\)/g)].map((m) => m[1]).filter((l) => !/^(https?:|mailto:)/.test(l));
+    for (const link of links) {
+      const [file, anchor] = link.split('#');
+      const targetPath = file ? path.resolve(path.dirname(basePath), file) : basePath;
+      assert.ok(fs.existsSync(targetPath), label + ' 断链：' + link);
+      if (anchor) {
+        const targetText = fs.readFileSync(targetPath, 'utf8');
+        assert.ok(anchorSet(targetText).has(anchor), label + ' 锚点不存在：' + link);
+      }
+    }
+  }
+});
+
+function anchorSet(text) {
+  const slugs = [...text.matchAll(/^#{1,6}\s+(.+?)\s*$/gm)].map((m) =>
+    m[1].trim().toLowerCase().replace(/[^\p{L}\p{N}\s-]/gu, '').replace(/\s+/g, '-')
+  );
+  return new Set(slugs);
+}
+
 function docSection(title) {
   const re = new RegExp('^## ' + title + '\\s*$', 'm');
   const match = doc.match(re);
