@@ -31,7 +31,7 @@ on:
         default: "main"
         type: string
       dimensions:
-        description: "JSON array of dimensions for this run (key/label/command); falls back to .self-improvement.json"
+        description: "JSON array of dimensions planned by the AI plan stage (key/label/command/runs/budget_ms/max_failure_rate); empty falls back to the config file's dimensions array"
         required: false
         default: ""
         type: string
@@ -56,15 +56,36 @@ jobs:
     outputs:
       matrix: ${{ steps.pick.outputs.matrix }}
     steps:
+      # The dimension set is planned per change by the AI plan stage (the
+      # `dimensions` input). When it is absent we read the config file's
+      # `dimensions` array — also AI-generated and synced before validating —
+      # and only fall back to the legacy fixed keys when that array is
+      # missing entirely. An empty array IS a valid plan (nothing to
+      # validate) and does not fall back. The whole resolution lives in the
+      # deployed runner itself (run-dimension.mjs --pick), so the pick job
+      # and the matrix jobs share one self-contained file — no imports that
+      # would break in target repositories.
+      # No sparse-checkout here: leaving `core.sparseCheckout = true` in the
+      # shared runner workspace poisons every later non-sparse checkout on
+      # that runner (jobs end up with a partial tree — missing package.json —
+      # and fail with ENOENT). fetch-depth: 1 keeps this cheap anyway.
+      - name: Checkout validation assets
+        uses: actions/checkout@v5
+        with:
+          ref: ${{ github.sha }}
+          fetch-depth: 1
+          persist-credentials: false
+
       - id: pick
         env:
           DIMENSIONS_INPUT: ${{ inputs.dimensions }}
         run: |
           if [ -n "$DIMENSIONS_INPUT" ]; then
             echo "matrix=$DIMENSIONS_INPUT" >> "$GITHUB_OUTPUT"
-          else
-            echo 'matrix=[{"key":"effect"},{"key":"performance"},{"key":"stability"},{"key":"usability"}]' >> "$GITHUB_OUTPUT"
+            exit 0
           fi
+          MATRIX=$(node .github/self-improvement/run-dimension.mjs --pick)
+          echo "matrix=$MATRIX" >> "$GITHUB_OUTPUT"
 
   validation:
     name: ${{ matrix.dimension.key }}
@@ -86,6 +107,10 @@ jobs:
       # The runner and its config come from the commit the workflow was
       # dispatched on (the default branch), so experiment branches created
       # before autojump was installed still validate correctly.
+      # Full checkout, same reason as the pick job: a sparse checkout here
+      # leaves core.sparseCheckout=true in the runner's shared workspace,
+      # and the next job on this runner checks out a partial tree. The repo
+      # is small; fetch-depth: 1 is the real saving.
       - name: Checkout autojump runner
         uses: actions/checkout@v5
         with:
@@ -93,10 +118,6 @@ jobs:
           path: .jump-runner
           fetch-depth: 1
           persist-credentials: false
-          sparse-checkout: |
-            .github/self-improvement
-            .self-improvement.json
-          sparse-checkout-cone-mode: false
 
       - name: Setup Node for the validation runner
         uses: actions/setup-node@v5
@@ -114,5 +135,7 @@ jobs:
           JUMP_DIMENSION_COMMAND: ${{ matrix.dimension.command }}
           JUMP_DIMENSION_RUNS: ${{ matrix.dimension.runs }}
           JUMP_DIMENSION_TIMEOUT: ${{ matrix.dimension.timeout_minutes }}
+          JUMP_DIMENSION_BUDGET_MS: ${{ matrix.dimension.budget_ms }}
+          JUMP_DIMENSION_MAX_FAILURE_RATE: ${{ matrix.dimension.max_failure_rate }}
           JUMP_CONFIG: .jump-runner/.self-improvement.json
         run: node .jump-runner/.github/self-improvement/run-dimension.mjs "$JUMP_DIMENSION"
