@@ -109,6 +109,13 @@ test('README 指向新文档且无旧模板残留', () => {
   assert.ok(!/5天4晚|Day\s*5/.test(readme), 'README 残留旧模板表述');
 });
 
+test('README 覆盖机场公共交通与跳岛三选一', () => {
+  const transport = section('交通');
+  assert.ok(transport.includes('机场') && transport.includes('Smart Bus'), '交通缺少机场巴士说明');
+  assert.ok(transport.includes('拼车') && transport.includes('Grab'), '交通缺少拼车或 Grab 说明');
+  assert.ok(readme.includes('跳岛日三选一'), '缺少跳岛三选一说明');
+});
+
 test('详细行程文档包含 Day 1–Day 4 且不含 Day 5', () => {
   assert.ok(doc, 'docs/phuket-4d3n.md 不存在或为空');
   for (let d = 1; d <= 4; d++) {
@@ -134,6 +141,12 @@ test('详细行程文档含交通、跳岛备选与 TDAC 说明', () => {
   assert.ok(doc.replace(/\s/g, '').length >= 1500, '正文非空白字符数不足 1500');
 });
 
+test('详细行程文档补充机场公共交通与跳岛备选', () => {
+  const transport = docSection('交通');
+  assert.ok(transport.includes('Smart Bus') && transport.includes('拼车'), '交通缺少机场巴士或拼车说明');
+  assert.ok(/皮皮岛/.test(doc) && /攀牙湾/.test(doc), '跳岛备选缺少皮皮岛或攀牙湾');
+});
+
 test('详细行程文档含季节对照、住宿区决策与免签说明', () => {
   const season = docSection('季节与住宿区决策');
   assert.ok(season.trim().length > 0, '缺少季节与住宿区决策小节');
@@ -144,6 +157,36 @@ test('详细行程文档含季节对照、住宿区决策与免签说明', () =>
   assert.ok(doc.includes('免签'), '缺少免签说明');
   assert.ok(doc.includes('检索日期'), '缺少来源与日期标注');
   assert.ok(doc.includes('神仙半岛') && doc.includes('卡伦观景台'), '环岛替代线缺少神仙半岛或卡伦观景台');
+});
+
+test('README 覆盖交通、跳岛与陆上环岛骨架且含来源免责声明', () => {
+  const transport = section('交通');
+  assert.ok(transport.includes('Smart Bus'), '交通缺少 Smart Bus');
+  assert.ok(transport.includes('拼车小巴'), '交通缺少拼车小巴');
+  assert.ok(transport.includes('多人') && transport.includes('深夜航班'), '交通缺少多人/深夜接送说明');
+  assert.ok(readme.includes('跳岛日三选一'), '缺少跳岛日三选一');
+  assert.ok(readme.includes('老城 → 查龙寺 → 大佛 → 神仙半岛日落'), '缺少陆上环岛骨架');
+  assert.ok(/以机场或运营商最新公告为准|以实际预订为准/.test(readme), '缺少价格/线路免责声明');
+  assert.ok(readme.includes('https://www.klook.com/'), '缺少可核验来源链接');
+  assert.ok(readme.includes('检索日期'), '缺少检索日期标注');
+});
+
+test('README 预算结构与两套行程天数顺序保持不变', () => {
+  const budget = section('预算');
+  for (const key of ['机票', '住宿', '餐饮', '交通', '门票与活动', '合计']) {
+    assert.ok(new RegExp('\\|\\s*' + key + '\\s*\\|').test(budget), '预算缺少分项：' + key);
+  }
+  const days = [...readme.matchAll(/^#### Day (\d)/gm)].map((m) => Number(m[1]));
+  assert.deepStrictEqual(days, [1, 2, 3, 4, 1, 2, 3, 4], '两套行程天数或顺序异常');
+  const a = readme.indexOf('### 行程A：地理片区动线');
+  const b = readme.indexOf('### 行程B：老城日落与海滩巡礼');
+  assert.ok(a > -1 && b > a, '行程A/B 顺序异常');
+});
+
+test('详细行程文档含来源链接与条件性说明', () => {
+  assert.ok(/https:\/\/www\.klook\.com\//.test(doc), '缺少平台来源链接');
+  assert.ok(doc.includes('检索日期'), '缺少检索日期');
+  assert.ok(/以机场或运营商|实际报价为准/.test(doc), '缺少价格/线路免责声明');
 });
 
 function docSection(title) {
