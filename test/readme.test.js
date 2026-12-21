@@ -146,6 +146,23 @@ test('详细行程文档含季节对照、住宿区决策与免签说明', () =>
   assert.ok(doc.includes('神仙半岛') && doc.includes('卡伦观景台'), '环岛替代线缺少神仙半岛或卡伦观景台');
 });
 
+test('README 含跳岛三选一与雨季风险要点', () => {
+  for (const word of ['皮皮岛', '皇帝岛', '珊瑚岛', '斯米兰', '红旗', '季节性开放']) {
+    assert.ok(readme.includes(word), 'README 缺少跳岛/雨季要点：' + word);
+  }
+  assert.ok(readme.includes('docs/phuket-4d3n.md'), '缺少详细行程文档链接');
+});
+
+test('详细行程文档含跳岛方案对比、陆线时间轴与雨季替代', () => {
+  const plan = docSection('跳岛与陆线方案对比');
+  assert.ok(plan.trim().length > 0, '缺少跳岛与陆线方案对比小节');
+  for (const word of ['皮皮岛', '皇帝岛', '珊瑚岛', '斯米兰', '查龙寺', '大佛', '卡伦观景台', '神仙半岛', '红旗', '停驶']) {
+    assert.ok(plan.includes(word), '方案对比缺少：' + word);
+  }
+  assert.ok(plan.includes('检索日期'), '方案对比缺少来源日期');
+  assert.ok(plan.includes('非官方') || plan.includes('以官方'), '方案对比缺少不确定性说明');
+});
+
 function docSection(title) {
   const re = new RegExp('^## ' + title + '\\s*$', 'm');
   const match = doc.match(re);
