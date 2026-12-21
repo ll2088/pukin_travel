@@ -12,6 +12,115 @@ import { spawnSync } from 'node:child_process';
 import { existsSync, readFileSync, appendFileSync, mkdtempSync, rmSync } from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
+// Dimension normalization — one contract, two consumers (the workflow's
+// pick job and this runner). The runner must be a single self-contained
+// file: target repositories only receive .github/self-improvement/, so
+// importing src/lib from here breaks every deployed copy (learned the hard
+// way: sparse-checkout has no src/, external repos have none at all).
+// Keep this block byte-identical to src/lib/self-improvement-dimensions.js;
+// tests/self-improvement-dimensions.test.js executes both copies against
+// the same cases and fails when they drift.
+const LEGACY_DIMENSION_KEYS = ['effect', 'performance', 'stability', 'usability'];
+
+/** A finite positive number (strings accepted — env vars arrive as text).
+ * `undefined`/`null`/empty mean "field not set" and return null — NOT 0,
+ * which would otherwise sneak through failureRate's [0,1] range check.
+ */
+function positiveNumber(value) {
+  if (value === undefined || value === null) return null;
+  const parsed = typeof value === 'number' ? value : Number(String(value).trim());
+  return Number.isFinite(parsed) && parsed > 0 ? parsed : null;
+}
+
+/** A failure-rate threshold: number in [0, 1]. */
+function failureRate(value) {
+  if (value === undefined || value === null) return null;
+  const parsed = typeof value === 'number' ? value : Number(String(value).trim());
+  return Number.isFinite(parsed) && parsed >= 0 && parsed <= 1 ? parsed : null;
+}
+
+function normalizeTimeout(value) {
+  const parsed = positiveNumber(value);
+  return parsed === null ? null : Math.min(120, Math.max(1, Math.round(parsed)));
+}
+
+function normalizeDimensionList(raw, { maxDimensions = 12 } = {}) {
+  const issues = [];
+  if (raw === null || raw === undefined) return { dimensions: [], issues };
+  if (!Array.isArray(raw)) {
+    return { dimensions: [], issues: ['dimensions 不是数组，已忽略'] };
+  }
+  const seen = new Set();
+  const dimensions = [];
+  for (const [index, entry] of raw.entries()) {
+    if (dimensions.length >= maxDimensions) {
+      issues.push(`维度数量超过 ${maxDimensions}，多余的已忽略`);
+      break;
+    }
+    const key = typeof entry?.key === 'string' ? entry.key.trim().toLowerCase() : '';
+    if (!entry || typeof entry !== 'object' || !key) {
+      issues.push(`第 ${index + 1} 个维度缺少 key，已忽略`);
+      continue;
+    }
+    if (seen.has(key)) {
+      issues.push(`维度 ${key} 重复，已忽略后一条`);
+      continue;
+    }
+    seen.add(key);
+    const budgetMs = positiveNumber(entry.budget_ms);
+    const maxFailureRate = failureRate(entry.max_failure_rate);
+    const timeoutMinutes = normalizeTimeout(entry.timeout_minutes);
+    if (entry.budget_ms !== undefined && entry.budget_ms !== null && budgetMs === null) {
+      issues.push(`维度 ${key} 的 budget_ms 非法（${JSON.stringify(entry.budget_ms)}），已忽略`);
+    }
+    if (entry.max_failure_rate !== undefined && entry.max_failure_rate !== null && maxFailureRate === null) {
+      issues.push(`维度 ${key} 的 max_failure_rate 非法（${JSON.stringify(entry.max_failure_rate)}），已忽略`);
+    }
+    if (entry.timeout_minutes !== undefined && entry.timeout_minutes !== null && timeoutMinutes === null) {
+      issues.push(`维度 ${key} 的 timeout_minutes 非法（${JSON.stringify(entry.timeout_minutes)}），已忽略`);
+    }
+    const dimension = {
+      key,
+      label: typeof entry.label === 'string' && entry.label.trim() ? entry.label.trim() : key,
+    };
+    if (typeof entry.command === 'string' && entry.command.trim()) dimension.command = entry.command.trim();
+    if (budgetMs !== null) dimension.budget_ms = budgetMs;
+    if (maxFailureRate !== null) dimension.max_failure_rate = maxFailureRate;
+    if (timeoutMinutes !== null) dimension.timeout_minutes = timeoutMinutes;
+    const runs = positiveNumber(entry.runs);
+    if (runs !== null) dimension.runs = Math.min(10, Math.round(runs));
+    dimensions.push(dimension);
+  }
+  return { dimensions, issues };
+}
+
+/**
+ * The dimension list a validation run should use, in priority order:
+ * 1. the planned dimensions passed as the workflow input;
+ * 2. the config file's `dimensions` array — including the empty array;
+ * 3. the legacy fixed four keys, only when neither of the above exists.
+ * Must stay identical to resolveDimensions in
+ * src/lib/self-improvement-dimensions.js; the drift test runs both.
+ */
+function resolveDimensions({ input, config } = {}) {
+  const trimmed = typeof input === 'string' ? input.trim() : '';
+  if (trimmed) {
+    try {
+      const parsed = JSON.parse(trimmed);
+      return { ...normalizeDimensionList(parsed), source: 'input' };
+    } catch {
+      return { dimensions: [], issues: ['dimensions 输入不是合法 JSON'], source: 'input' };
+    }
+  }
+  if (config && typeof config === 'object' && Array.isArray(config.dimensions)) {
+    return { ...normalizeDimensionList(config.dimensions), source: 'config' };
+  }
+  return {
+    dimensions: LEGACY_DIMENSION_KEYS.map((key) => ({ key })),
+    issues: [],
+    source: 'legacy',
+  };
+}
 
 const DEFAULT_RUNS = { effect: 1, performance: 3, stability: 3, usability: 1 };
 const DEFAULT_LABELS = { effect: '效果', performance: '性能', stability: '稳定性', usability: '可用性' };
@@ -65,6 +174,11 @@ function readConfig() {
  * A dimension's effective config. The per-run spec (env vars set by the
  * workflow matrix) wins; then the config file's `dimensions` array entry;
  * then the legacy fixed key. `{}` means "no command configured".
+ *
+ * Acceptance thresholds (`budget_ms`, `max_failure_rate`) arrive as env vars
+ * from the workflow matrix when the AI plan stage planned them; junk values
+ * (non-numeric, negative, out-of-range) are normalized away by the shared
+ * module so a bad plan cannot crash or silently pass the runner.
  */
 function resolveDimensionConfig(config, key) {
   const fromEnv = {
@@ -72,16 +186,38 @@ function resolveDimensionConfig(config, key) {
     label: envAny('DIMENSION_LABEL'),
     timeout_minutes: envAny('DIMENSION_TIMEOUT'),
     runs: envAny('DIMENSION_RUNS'),
+    budget_ms: envAny('DIMENSION_BUDGET_MS'),
+    max_failure_rate: envAny('DIMENSION_MAX_FAILURE_RATE'),
   };
   const specified = Object.fromEntries(
     Object.entries(fromEnv).filter(([, value]) => value !== undefined && value !== ''),
   );
-  const fromFile = (Array.isArray(config.dimensions)
-    ? config.dimensions.find((item) => item && item.key === key)
-    : null) ?? config[key];
+  // The config file's dimensions array goes through the same normalization
+  // the pick job uses — one module, no drift between the two consumers.
+  const normalized = normalizeDimensionList(config.dimensions);
+  const fromFile = normalized.dimensions.find((item) => item.key === key) ?? config[key];
   const base =
     typeof fromFile === 'string' ? { command: fromFile } : fromFile && typeof fromFile === 'object' ? fromFile : {};
-  return { ...base, ...specified };
+  const merged = { ...base, ...specified };
+  // Env values are text; normalize them through the same clamps so a
+  // malformed dispatch input cannot turn into a negative timeout or a
+  // >1 failure rate on the runner side. Fields the normalizer drops are
+  // deleted from the merge too — junk must not survive by keying on
+  // "the clean copy just omits it".
+  // The merge carries the dimension key so the normalizer keeps the entry
+  // (it drops key-less items) and clamps every numeric field in place.
+  const cleaned = (normalizeDimensionList([{ key, ...merged }]).dimensions ?? [])[0] ?? {};
+  const result = { ...merged, ...cleaned };
+  for (const field of ['budget_ms', 'max_failure_rate', 'timeout_minutes', 'runs']) {
+    if (result[field] !== undefined && cleaned[field] === undefined) delete result[field];
+  }
+  // The normalizer fills `label` with the key when absent; the runner's
+  // DEFAULT_LABELS (中文) is the better fallback for the legacy keys, so
+  // only let a real label through.
+  if (!merged.label && DEFAULT_LABELS[key] && (!result.label || result.label === key)) {
+    result.label = DEFAULT_LABELS[key];
+  }
+  return result;
 }
 
 function autoSetupCommand(cwd) {
@@ -174,9 +310,32 @@ function appendSummary(lines) {
   }
 }
 
+// Pick mode: the workflow's matrix builder runs the same file with
+// `--pick` and gets the resolved dimension list as JSON on stdout. This is
+// what keeps the pick job and the runner on one normalization contract —
+// both are this file, deployed together, no cross-file imports.
+function pickMode() {
+  // The workflow sets DIMENSIONS_INPUT directly (not under the JUMP_/
+  // MERGELENS_ prefixes — it is a workflow env, not a runner env).
+  const input = String(process.env.DIMENSIONS_INPUT ?? '').trim();
+  let config = null;
+  try {
+    config = JSON.parse(readFileSync(CONFIG_PATH, 'utf8'));
+  } catch (error) {
+    console.error(`[autojump] 读取 ${CONFIG_PATH} 失败，回退到默认维度：${error.message}`);
+  }
+  const { dimensions, issues } = resolveDimensions({ input, config });
+  for (const issue of issues) console.error(`[autojump] ${issue}`);
+  process.stdout.write(JSON.stringify(dimensions));
+}
+
 function main() {
+  if (process.argv[2] === '--pick') {
+    pickMode();
+    return;
+  }
   if (!dimension) {
-    console.error('Usage: node run-dimension.mjs <dimension-key>');
+    console.error('Usage: node run-dimension.mjs <dimension-key> | --pick');
     process.exitCode = 2;
     return;
   }
