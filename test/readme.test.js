@@ -109,6 +109,13 @@ test('README 指向新文档且无旧模板残留', () => {
   assert.ok(!/5天4晚|Day\s*5/.test(readme), 'README 残留旧模板表述');
 });
 
+test('README 覆盖机场公共交通与跳岛三选一', () => {
+  const transport = section('交通');
+  assert.ok(transport.includes('机场') && transport.includes('Smart Bus'), '交通缺少机场巴士说明');
+  assert.ok(transport.includes('拼车') && transport.includes('Grab'), '交通缺少拼车或 Grab 说明');
+  assert.ok(readme.includes('跳岛日三选一'), '缺少跳岛三选一说明');
+});
+
 test('详细行程文档包含 Day 1–Day 4 且不含 Day 5', () => {
   assert.ok(doc, 'docs/phuket-4d3n.md 不存在或为空');
   for (let d = 1; d <= 4; d++) {
@@ -132,6 +139,12 @@ test('详细行程文档含交通、跳岛备选与 TDAC 说明', () => {
   assert.ok(doc.includes('TDAC'), '缺少 TDAC 说明');
   assert.ok(/跳岛|环岛/.test(doc) && /取消|停驶|替代/.test(doc), '缺少跳岛备选或取消方案');
   assert.ok(doc.replace(/\s/g, '').length >= 1500, '正文非空白字符数不足 1500');
+});
+
+test('详细行程文档补充机场公共交通与跳岛备选', () => {
+  const transport = docSection('交通');
+  assert.ok(transport.includes('Smart Bus') && transport.includes('拼车'), '交通缺少机场巴士或拼车说明');
+  assert.ok(/皮皮岛/.test(doc) && /攀牙湾/.test(doc), '跳岛备选缺少皮皮岛或攀牙湾');
 });
 
 test('详细行程文档含季节对照、住宿区决策与免签说明', () => {
